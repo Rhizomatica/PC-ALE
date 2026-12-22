@@ -583,6 +583,70 @@ bool test_full_call_cycle() {
 }
 
 // ============================================================================
+// TEST 8b: a corrupted extension word is no part of the other station's address
+// ============================================================================
+// DATA and REP words carry Expanded 64, so noise can turn an address word into
+// valid text no address has ("M@@" was heard as "$0;" in an answer from ICOM).
+bool test_damaged_address_word() {
+    std::cout << "\n[TEST 8b] Damaged address extension words\n";
+    std::cout << "=========================================\n";
+    bool ok = true;
+    auto check = [&](bool cond, const char* label) {
+        std::cout << "  " << label << ": " << (cond ? "PASS" : "FAIL") << "\n";
+        ok = ok && cond;
+    };
+    struct Word { PreambleType type; const char* text; };
+
+    // The caller: SAM calls \p to and hears \p answer.
+    auto answered_by = [](const char* to, const std::vector<Word>& answer) {
+        ALEStateMachine sm;
+        sm.set_transmit_callback([](const ALEWord&) {});
+        sm.set_self_address("SAM");
+        sm.initiate_call(to);
+        uint32_t t = 0;
+        constexpr uint32_t STEP_MS = 10, LIMIT_MS = 60000;
+        while (sm.get_calling_phase() != CallingPhase::LISTENING && t < LIMIT_MS) {
+            sm.update(t += STEP_MS);
+            sm.on_word_complete();
+        }
+        for (const Word& w : answer) {
+            sm.update(t += ALETimingConstants::Trw_ms);
+            sm.process_received_word(WordParser::make_word(w.type, w.text));
+        }
+        return sm.get_to_address();
+    };
+    const Word to_us{PreambleType::TO, "SAM"}, tis{PreambleType::TIS, "ICO"};
+    check(answered_by("ICOM", {to_us, tis, {PreambleType::DATA, "M@@"}}) == "ICOM",
+          "Answer, all words good: ICOM");
+    check(answered_by("ICOM", {to_us, tis, {PreambleType::DATA, "$0;"}}) == "ICOM",
+          "Answer, damaged word: the station called");
+    check(answered_by("ICOMAB1", {to_us, tis, {PreambleType::DATA, "$0;"}, {PreambleType::REP, "1@@"}}) == "ICOMAB1",
+          "Answer, damaged word then a good one: the station called");
+    check(answered_by("ICX", {to_us, tis, {PreambleType::DATA, "$0;"}}) == "ICO",
+          "Answer from another station, damaged word: its first word only");
+
+    // The station called: SAM hears a call and its conclusion.
+    auto called_by = [](const std::vector<Word>& conclusion) {
+        ALEStateMachine sm;
+        sm.set_transmit_callback([](const ALEWord&) {});
+        sm.set_self_address("SAM");
+        uint32_t t = ALETimingConstants::Trw_ms;
+        sm.update(t);
+        sm.process_received_word(WordParser::make_word(PreambleType::TO, "SAM"));
+        for (const Word& w : conclusion) {
+            sm.update(t += ALETimingConstants::Trw_ms);
+            sm.process_received_word(WordParser::make_word(w.type, w.text));
+        }
+        return sm.get_caller_address();
+    };
+    check(called_by({tis, {PreambleType::DATA, "MAB"}, {PreambleType::REP, "1@@"}}) == "ICOMAB1",
+          "Call, all words good: ICOMAB1");
+    check(called_by({tis, {PreambleType::DATA, "$0;"}, {PreambleType::REP, "1@@"}}) == "ICO",
+          "Call, damaged word then a good one: the first word only");
+    return ok;
+}
+
+// ============================================================================
 // TEST 9: TimingParameters — per-instance isolation
 // ============================================================================
 // set_timing_parameters() overrides must be scoped to the instance they're
@@ -900,6 +964,7 @@ int run_all_tests() {
     if (test_sounding_twas()) { pass_count++; } else { fail_count++; }
     if (test_calling_budget_amd_and_ack()) { pass_count++; } else { fail_count++; }
     if (test_full_call_cycle()) { pass_count++; } else { fail_count++; }
+    if (test_damaged_address_word()) { pass_count++; } else { fail_count++; }
     if (test_timing_parameters_isolation()) { pass_count++; } else { fail_count++; }
     if (test_standard_scan_rate_td2()) { pass_count++; } else { fail_count++; }
     if (test_fast_scan_rate_td5()) { pass_count++; } else { fail_count++; }

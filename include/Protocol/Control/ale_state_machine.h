@@ -466,6 +466,13 @@ private:
     uint32_t     tlww_start_ms;                ///< When "TIS JOE" conclusion was received; 0 = not yet
     bool         collecting_remote_conclusion; ///< TIS received; still collecting DATA/REP (Fix 5)
     std::string  to_address;                  ///< Identity of responding station (from TIS word)
+    bool         address_damaged_ = false;    ///< An extension word of the address being collected was no address text
+
+    /// Append a DATA/REP word to the address being collected (to_address or
+    /// caller_address). A word with characters no address has (outside Basic
+    /// 38) was corrupted: it and the ones after it are left out.
+    /// \return false when the word was left out
+    bool extend_address_(std::string& address, const std::string& chunk);
 
     // ── Handshake sub-state (MIL-STD A.5.5.3.2–4, JOE side) ─────────────
     HandshakePhase handshake_phase;       ///< Current sub-phase within HANDSHAKE
