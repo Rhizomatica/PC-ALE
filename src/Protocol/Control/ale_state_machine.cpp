@@ -881,6 +881,17 @@ void ALEStateMachine::handle_invalid_word() {
     }
 }
 
+bool ALEStateMachine::extend_address_(std::string& address, const std::string& chunk) {
+    // DATA and REP words carry Expanded 64, so a corrupted one can pass as a
+    // valid word and still be no part of an address (A.5.2.4.2: Basic 38).
+    if (!std::all_of(chunk.begin(), chunk.end(), WordParser::is_valid_basic38_char))
+        address_damaged_ = true;
+    if (address_damaged_)
+        return false;
+    address += chunk;
+    return true;
+}
+
 void ALEStateMachine::react_scanning(const WordEvent& ev) {
     if (ev.type == WordEvent::Type::TO_SELF) {
         active_call_to = ev.address;
@@ -929,6 +940,7 @@ void ALEStateMachine::react_calling(const WordEvent& ev) {
     case WordEvent::Type::TIS_CALLER:
         if (response_to_detected && tlww_start_ms == 0) {
             to_address                   = ev.address;
+            address_damaged_             = false;
             active_call_from             = ev.address;
             tlww_start_ms                = current_time_ms;
             collecting_remote_conclusion = true;
@@ -938,7 +950,12 @@ void ALEStateMachine::react_calling(const WordEvent& ev) {
         // Only extend once the responder's TIS has started the conclusion;
         // otherwise a stray DATA before TIS would pollute to_address.
         if (collecting_remote_conclusion) {
-            to_address      += ev.address;
+            // A damaged end of the address: an individual call was answered by
+            // the station it was for, whose first word matches.
+            if (!extend_address_(to_address, ev.address)
+                && !active_call_is_net && !active_call_is_group
+                && active_call_to.compare(0, to_address.size(), to_address) == 0)
+                to_address = active_call_to;
             active_call_from = to_address;
             tlww_start_ms    = current_time_ms;
         }
@@ -968,13 +985,14 @@ void ALEStateMachine::react_handshake(const WordEvent& ev, const ALEWord& word) 
         case WordEvent::Type::TIS_CALLER:
             if (!hs_conclusion_rcvd) {
                 caller_address     = ev.address;
+                address_damaged_   = false;
                 active_call_from   = ev.address;
                 hs_conclusion_rcvd = true;
                 hs_tlww_start_ms   = current_time_ms;
             }
             break;
         case WordEvent::Type::DATA_EXTENSION:
-            caller_address  += ev.address;
+            extend_address_(caller_address, ev.address);
             active_call_from = caller_address;
             hs_tlww_start_ms = current_time_ms;
             break;
